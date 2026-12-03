@@ -1,7 +1,7 @@
 {
   "name": "banking-automation-playwright",
   "version": "1.0.0",
-  "description": "",
+  "description": "QC 7 năm (banking) học Automation với Playwright + TypeScript trong 12 tuần.",
   "main": "index.js",
   "scripts": {},
   "keywords": [],
@@ -10,6 +10,23 @@
   "type": "commonjs",
   "devDependencies": {
     "@playwright/test": "^1.65.0",
-    "@types/node": "^26.6.6"
-  }
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2"
+  },
+  "directories": {
+    "test": "tests"
+  },
+  "dependencies": {
+    "playwright": "^1.65.0",
+    "playwright-core": "^1.65.0",
+    "undici-types": "^8.9.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thuhien238/banking-automation-playwright.git"
+  },
+  "bugs": {
+    "url": "https://github.com/thuhien238/banking-automation-playwright/issues"
+  },
+  "homepage": "https://github.com/thuhien238/banking-automation-playwright#readme"
 }
