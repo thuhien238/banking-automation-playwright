@@ -27,18 +27,11 @@ function isSafeInt(val: unknown): val is number {
   return typeof val === "number" && Number.isSafeInteger(val);
 }
 
-// Hàm validate dùng chung để mọi hàm đều áp dụng cùng một luật kiểm tra đầu vào.
+// Hàm validate danh sách giao dịch dùng chung cho các hàm xử lý `txns` (Q19).
 // Q12 (quyết định thiết kế, thêm TC19a/b/c cho case vừa PENDING vừa amount = 0):
 // kiểm `status` trước `amount` trên từng dòng để nếu dòng vừa có status lạ vừa có amount bẩn
 // thì báo lỗi trạng thái trước, kèm `txn.id` giúp vận hành định vị nhanh dòng lỗi.
-export function validateStatementInput(
-  opening: number,
-  txns: readonly Transaction[],
-): void {
-  if (!isSafeInt(opening)) {
-    throw new Error(`Invalid openingBalance: ${String(opening)}`);
-  }
-
+export function validateTxns(txns: readonly Transaction[]): void {
   for (const txn of txns) {
     if (txn.status !== "SUCCESS" && txn.status !== "FAILED") {
       throw new Error(`Invalid status in txn ${txn.id}: ${String(txn.status)}`);
@@ -48,6 +41,19 @@ export function validateStatementInput(
       throw new Error(`Invalid amount in txn ${txn.id}: ${String(txn.amount)}`);
     }
   }
+}
+
+// Kiểm tra `openingBalance` trước rồi mới gọi `validateTxns(txns)` (thứ tự `openingBalance -> txns`).
+// `TC34` đóng vai trò characterization test / người gác cho mutant `M29` (đảo thứ tự `txns` trước `openingBalance`).
+export function validateStatementInput(
+  opening: number,
+  txns: readonly Transaction[],
+): void {
+  if (!isSafeInt(opening)) {
+    throw new Error(`Invalid openingBalance: ${String(opening)}`);
+  }
+
+  validateTxns(txns);
 }
 
 export function runningBalance(
