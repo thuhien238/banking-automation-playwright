@@ -1,5 +1,84 @@
 export type TxnType = "CREDIT" | "DEBIT";
 export type TxnStatus = "SUCCESS" | "FAILED";
+export interface ThrowAssertionSpec {
+  readonly mustContain: readonly string[];
+  readonly mustNotContain?: readonly string[];
+}
+
+function assertThrowsWithTokens(
+  fn: () => unknown,
+  spec: ThrowAssertionSpec,
+  label: string,
+): void {
+  let threw = false;
+  let errMessage = "";
+
+  try {
+    fn();
+  } catch (err) {
+    threw = true;
+    errMessage = err instanceof Error ? err.message : String(err);
+  }
+
+  assertEqual(threw, true, `${label}: expected function to throw Error`);
+
+  for (const token of spec.mustContain) {
+    if (!errMessage.includes(token)) {
+      throw new Error(
+        `${label}: error message ${JSON.stringify(errMessage)} missing ${JSON.stringify(token)}`,
+      );
+    }
+  }
+
+  for (const token of spec.mustNotContain ?? []) {
+    if (errMessage.includes(token)) {
+      throw new Error(
+        `${label}: error message ${JSON.stringify(errMessage)} must NOT include ${JSON.stringify(token)}`,
+      );
+    }
+  }
+}
+
+// S11 & Q16: gọi `validateTxns` trước; mảng rỗng trả `false` (phương án nguyên văn S11 = `true`);
+// mảng không rỗng và không có giao dịch `FAILED` thì trả `true`.
+export function isCleanStatement(txns: readonly Transaction[]): boolean {
+  validateTxns(txns);
+
+  if (txns.length === 0) {
+    return false;
+  }
+
+  return !txns.some((txn) => txn.status === "FAILED");
+}
+
+type CleanExpectedSpec =
+  | { readonly kind: "boolean"; readonly value: boolean }
+  | { readonly kind: "throw"; readonly spec: ThrowAssertionSpec };
+
+function runCleanStatementCase(
+  id: string,
+  txns: readonly Transaction[],
+  expected: CleanExpectedSpec,
+  check: (pass: boolean, message: string) => void,
+): void {
+  const snap = captureSnapshot(txns);
+
+  try {
+    if (expected.kind === "throw") {
+      assertThrowsWithTokens(() => isCleanStatement(txns), expected.spec, id);
+      assertSnapshotUnchanged(txns, snap, `${id} (after throw attempt)`);
+    } else {
+      const actual = isCleanStatement(txns);
+      assertSnapshotUnchanged(txns, snap, id);
+      assertEqual(actual, expected.value, `${id}: isCleanStatement`);
+    }
+
+    check(true, `${id} passed`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    check(false, `${id} failed: ${msg}`);
+  }
+}
 
 export interface Transaction {
   readonly id: string;
@@ -341,8 +420,8 @@ export function runStatementSuite(
   check: (pass: boolean, message: string) => void,
   endSuite: () => void,
 ): void {
-  const EXPECTED_TOTAL = 34;
-  startSuite("Statement v1.0 Suite", EXPECTED_TOTAL);
+  const EXPECTED_TOTAL = 39;
+  startSuite("Statement v1.1 Suite", EXPECTED_TOTAL);
 
   runStatementCase(
     "TC01",
@@ -778,6 +857,35 @@ export function runStatementSuite(
   const dirtyOpeningAndDirtyTxn = [
     makeTxn("T01", "CREDIT", -10, "SUCCESS"),
   ];
+  // TC31 (S11): mảng không rỗng và không có giao dịch FAILED -> trả true
+  runCleanStatementCase(
+    "TC31",
+    [
+      makeTxn("T01", "CREDIT", 100_000, "SUCCESS"),
+      makeTxn("T02", "DEBIT", 50_000, "SUCCESS"),
+    ],
+    { kind: "boolean", value: true },
+    check,
+  );
+
+  // TC32 (S11): có giao dịch FAILED -> trả false
+  runCleanStatementCase(
+    "TC32",
+    [
+      makeTxn("T01", "CREDIT", 100_000, "SUCCESS"),
+      makeTxn("T02", "DEBIT", 50_000, "FAILED"),
+    ],
+    { kind: "boolean", value: false },
+    check,
+  );
+
+  // TC33 (S11, Q16): mảng rỗng -> trả false (phương án nguyên văn S11 = true)
+  runCleanStatementCase(
+    "TC33",
+    [],
+    { kind: "boolean", value: false },
+    check,
+  );
   runStatementCase(
     "TC34",
     Number.NaN,
@@ -790,7 +898,26 @@ export function runStatementSuite(
     },
     check,
   );
-
+ // TC36c (Q19, Q01b): txns bẩn (amount âm) thì throw chứa "txn T01:" và "amount", giết M19
+  runCleanStatementCase(
+    "TC36c",
+    [makeTxn("T01", "CREDIT", -10, "SUCCESS")],
+    {
+      kind: "throw",
+      spec: { mustContain: ["txn T01:", "amount"] },
+    },
+    check,
+  );
+  // TC37 (S11, M33): giao dịch FAILED ở đầu mảng -> trả false (giết mutant đọc cuối mảng M33)
+  runCleanStatementCase(
+    "TC37",
+    [
+      makeTxn("T01", "DEBIT", 50_000, "FAILED"),
+      makeTxn("T02", "CREDIT", 100_000, "SUCCESS"),
+    ],
+    { kind: "boolean", value: false },
+    check,
+  );
   endSuite();
 }
 
