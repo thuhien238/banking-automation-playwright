@@ -223,6 +223,22 @@ export function findOverdraftIds(
     )
     .map((txn) => txn.id);
 }
+export function totalsByType(
+  txns: readonly Transaction[],
+): Record<TxnType, number> {
+  validateTxns(txns);
+
+  return txns
+    .filter((txn) => txn.status !== "FAILED")
+    .reduce<Record<TxnType, number>>(
+      (acc, txn) => ({
+        ...acc,
+        [txn.type]: txn.amount,
+      }),
+      { CREDIT: 0, DEBIT: 0 },
+    );
+}
+
 
 // --- Runner & 34 Test Cases ---
 
@@ -414,13 +430,73 @@ function makeTxn(
 ): Transaction {
   return { id, type, amount, status, note };
 }
+type TotalsSpec =
+  | { kind: "totals"; value: Record<TxnType, number> }
+  | { kind: "throws"; tokens: readonly string[] };
+
+function assertTotalsMatch(
+  actual: Record<TxnType, number>,
+  expected: Record<TxnType, number>,
+  label: string,
+): void {
+  const actualKeys = Object.keys(actual);
+  const expectedKeys = Object.keys(expected);
+
+  if (actualKeys.length !== expectedKeys.length) {
+    throw new Error(
+      `${label} | expected key count: ${expectedKeys.length} | actual: ${actualKeys.length}`,
+    );
+  }
+
+  for (const key of expectedKeys as TxnType[]) {
+    if (actual[key] !== expected[key]) {
+      throw new Error(
+        `${label} (${key}) | expected: ${expected[key]} | actual: ${actual[key]}`,
+      );
+    }
+  }
+}
+
+function runTotalsCase(
+  id: string,
+  txns: readonly Transaction[],
+  spec: TotalsSpec,
+  check: (pass: boolean, message: string) => void,
+): void {
+  try {
+    const actual = totalsByType(txns);
+
+    if (spec.kind === "throws") {
+      check(false, `${id} failed: expected error, but returned ${JSON.stringify(actual)}`);
+      return;
+    }
+
+    assertTotalsMatch(actual, spec.value, `${id}: totalsByType`);
+    check(true, `${id} passed`);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+
+    if (spec.kind === "throws") {
+      const hasAllTokens = spec.tokens.every((token) => message.includes(token));
+      check(
+        hasAllTokens,
+        hasAllTokens
+          ? `${id} passed`
+          : `${id} failed: missing expected token in "${message}"`,
+      );
+      return;
+    }
+
+    check(false, `${id} failed: ${message}`);
+  }
+}
 
 export function runStatementSuite(
   startSuite: (name: string, expectedTotal: number) => void,
   check: (pass: boolean, message: string) => void,
   endSuite: () => void,
 ): void {
-  const EXPECTED_TOTAL = 39;
+  const EXPECTED_TOTAL = 43;
   startSuite("Statement v1.1 Suite", EXPECTED_TOTAL);
 
   runStatementCase(
@@ -850,6 +926,45 @@ export function runStatementSuite(
     { kind: "throw", target: "findOverdraftIds", mustContain: ["txn T01:", "status"] },
     check,
   );
+  // TC23: 4 giao dịch (1 FAILED) -> { CREDIT: 210_000, DEBIT: 200_000 }
+runTotalsCase(
+  "TC23",
+  [
+    makeTxn("T01", "CREDIT", 120_000, "SUCCESS"),
+    makeTxn("T02", "CREDIT", 90_000, "SUCCESS"),
+    makeTxn("T03", "DEBIT", 200_000, "SUCCESS"),
+    makeTxn("T04", "DEBIT", 50_000, "FAILED"),
+  ],
+  { kind: "totals", value: { CREDIT: 210_000, DEBIT: 200_000 } },
+  check,
+);
+
+// TC24a: mảng rỗng -> { CREDIT: 0, DEBIT: 0 }
+runTotalsCase(
+  "TC24a",
+  [],
+  { kind: "totals", value: { CREDIT: 0, DEBIT: 0 } },
+  check,
+);
+
+// TC24b: toàn bộ giao dịch FAILED -> { CREDIT: 0, DEBIT: 0 }
+runTotalsCase(
+  "TC24b",
+  [
+    makeTxn("T01", "CREDIT", 100_000, "FAILED"),
+    makeTxn("T02", "DEBIT", 75_000, "FAILED"),
+  ],
+  { kind: "totals", value: { CREDIT: 0, DEBIT: 0 } },
+  check,
+);
+
+// TC36b: dữ liệu bẩn -> validateTxns ném lỗi
+runTotalsCase(
+  "TC36b",
+  [makeTxn("T01", "CREDIT", -10_000, "SUCCESS")],
+  { kind: "throws", tokens: ["T01"] },
+  check,
+);
 
   // TC34 (Q19, characterization test): openingBalance bẩn (NaN) + txns bẩn (T01 amount -10)
   // Gọi qua `summarize` (vì runner hiện chưa thêm target riêng cho validateStatementInput)
